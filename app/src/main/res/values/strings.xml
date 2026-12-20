@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Habitora</string>
+    <string name="channel_reminders">Habit reminders</string>
+    <string name="channel_reminders_desc">Gentle nudges for the habits you want to build</string>
+</resources>
