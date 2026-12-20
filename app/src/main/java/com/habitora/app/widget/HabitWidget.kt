@@ -7,6 +7,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
+import androidx.glance.action.Action
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionParametersOf
 import androidx.glance.action.actionStartActivity
@@ -49,17 +50,17 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
+internal enum class RowKind { CHECK, COUNTER, INFO }
+
 /** One row on the widget. */
-data class WidgetItem(
+internal data class WidgetItem(
     val id: Long,
     val title: String,
     val status: String,
-    val indicator: String,
-    val filled: Boolean,
-    val color: Color,
-    val tappable: Boolean,
-    val countsTowardTotal: Boolean,
+    val kind: RowKind,
     val done: Boolean,
+    val alert: Boolean,
+    val color: Color,
 )
 
 private val DangerColor = Color(0xFFE5484D)
@@ -87,23 +88,14 @@ class HabitWidget : GlanceAppWidget() {
         val title = "${habit.emoji} ${habit.name}"
 
         if (habit.trackType == TrackType.SCREEN_TIME_LIMIT) {
-            val limit = habit.limitMinutes
-            return when {
-                screenMinutes == null -> WidgetItem(
-                    habit.id, title, "Allow access", "", false, accent,
-                    tappable = false, countsTowardTotal = false, done = false
-                )
-                screenMinutes > limit -> WidgetItem(
-                    habit.id, title,
-                    "${ScreenTimeReader.format(screenMinutes)} / ${ScreenTimeReader.format(limit)}",
-                    "!", true, DangerColor,
-                    tappable = false, countsTowardTotal = false, done = false
-                )
-                else -> WidgetItem(
-                    habit.id, title,
-                    "${ScreenTimeReader.format(screenMinutes)} / ${ScreenTimeReader.format(limit)}",
-                    "", false, accent,
-                    tappable = false, countsTowardTotal = false, done = false
+            val limit = ScreenTimeReader.format(habit.limitMinutes)
+            return if (screenMinutes == null) {
+                WidgetItem(habit.id, title, "Allow usage access in app", RowKind.INFO, false, false, accent)
+            } else {
+                val used = ScreenTimeReader.format(screenMinutes)
+                WidgetItem(
+                    habit.id, title, "$used used of $limit", RowKind.INFO,
+                    done = false, alert = screenMinutes > habit.limitMinutes, color = accent
                 )
             }
         }
@@ -111,20 +103,13 @@ class HabitWidget : GlanceAppWidget() {
         val count = ui.counts[today.toEpochDay()] ?: 0
         val goal = habit.dailyGoal
         val done = count >= goal
-        val status = when {
-            goal > 1 -> "$count/$goal"
-            ui.streak.current > 0 -> "🔥 ${ui.streak.current}"
-            else -> ""
+        return if (goal > 1) {
+            val unit = habit.unit.ifBlank { "times" }
+            WidgetItem(habit.id, title, "$count / $goal $unit", RowKind.COUNTER, done, false, accent)
+        } else {
+            val status = if (ui.streak.current > 0) "🔥 ${ui.streak.current} day streak" else ""
+            WidgetItem(habit.id, title, status, RowKind.CHECK, done, false, accent)
         }
-        val indicator = when {
-            done -> "✓"
-            goal > 1 && count > 0 -> count.toString()
-            else -> ""
-        }
-        return WidgetItem(
-            habit.id, title, status, indicator, filled = done, color = accent,
-            tappable = true, countsTowardTotal = true, done = done
-        )
     }
 }
 
@@ -134,8 +119,8 @@ private fun WidgetContent(items: List<WidgetItem>) {
     val primaryText = DayNight(day = Color(0xFF1A1B22), night = Color(0xFFE7E7EE))
     val secondaryText = DayNight(day = Color(0xFF5B5C6B), night = Color(0xFFA6A8B8))
 
-    val total = items.count { it.countsTowardTotal }
-    val finished = items.count { it.countsTowardTotal && it.done }
+    val tracked = items.filter { it.kind != RowKind.INFO }
+    val finished = tracked.count { it.done }
 
     Column(
         GlanceModifier
@@ -156,9 +141,9 @@ private fun WidgetContent(items: List<WidgetItem>) {
                 style = TextStyle(color = primaryText, fontSize = 16.sp, fontWeight = FontWeight.Bold),
                 modifier = GlanceModifier.defaultWeight()
             )
-            if (total > 0) {
+            if (tracked.isNotEmpty()) {
                 Text(
-                    "$finished / $total done",
+                    "$finished / ${tracked.size} done",
                     style = TextStyle(color = secondaryText, fontSize = 13.sp)
                 )
             }
@@ -186,56 +171,90 @@ private fun HabitRow(
     primaryText: androidx.glance.unit.ColorProvider,
     secondaryText: androidx.glance.unit.ColorProvider,
 ) {
-    val rowModifier = if (item.tappable) {
-        GlanceModifier.clickable(
-            actionRunCallback<QuickRecordAction>(actionParametersOf(HabitIdKey to item.id))
-        )
-    } else {
-        GlanceModifier
-    }
-    val circle = if (item.filled) item.color else item.color.copy(alpha = 0.22f)
-    val mark = if (item.filled) Color.White else item.color
+    val muted = DayNight(day = Color(0xFFE9E8F2), night = Color(0xFF2C3040))
+    val mutedText = DayNight(day = Color(0xFF1A1B22), night = Color(0xFFE7E7EE))
 
     Row(
-        GlanceModifier.fillMaxWidth().padding(vertical = 5.dp).then(rowModifier),
+        GlanceModifier.fillMaxWidth().padding(vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            GlanceModifier
-                .size(28.dp)
-                .cornerRadius(14.dp)
-                .background(ColorProvider(circle)),
-            contentAlignment = Alignment.Center
-        ) {
+        Column(GlanceModifier.defaultWeight()) {
             Text(
-                item.indicator,
-                style = TextStyle(
-                    color = ColorProvider(mark),
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold
+                item.title,
+                style = TextStyle(color = primaryText, fontSize = 15.sp),
+                maxLines = 1
+            )
+            if (item.status.isNotEmpty()) {
+                Text(
+                    item.status,
+                    style = TextStyle(
+                        color = if (item.alert) ColorProvider(DangerColor) else secondaryText,
+                        fontSize = 12.sp
+                    ),
+                    maxLines = 1
                 )
-            )
+            }
         }
-        Spacer(GlanceModifier.width(10.dp))
-        Text(
-            item.title,
-            style = TextStyle(color = primaryText, fontSize = 15.sp),
-            maxLines = 1,
-            modifier = GlanceModifier.defaultWeight()
-        )
-        if (item.status.isNotEmpty()) {
-            Text(
-                item.status,
-                style = TextStyle(color = secondaryText, fontSize = 13.sp)
+
+        when (item.kind) {
+            RowKind.COUNTER -> {
+                ActionButton(
+                    label = "−",
+                    background = muted,
+                    textColor = mutedText,
+                    action = adjust(item.id, -1)
+                )
+                Spacer(GlanceModifier.width(8.dp))
+                ActionButton(
+                    label = if (item.done) "✓" else "+",
+                    background = ColorProvider(item.color),
+                    textColor = ColorProvider(Color.White),
+                    action = adjust(item.id, +1)
+                )
+            }
+            RowKind.CHECK -> ActionButton(
+                label = "✓",
+                background = if (item.done) ColorProvider(item.color)
+                else ColorProvider(item.color.copy(alpha = 0.22f)),
+                textColor = if (item.done) ColorProvider(Color.White) else ColorProvider(item.color),
+                action = actionRunCallback<ToggleAction>(actionParametersOf(HabitIdKey to item.id))
             )
+            RowKind.INFO -> Unit
         }
     }
 }
 
-val HabitIdKey = ActionParameters.Key<Long>("habit_id")
+private fun adjust(habitId: Long, delta: Int): Action =
+    actionRunCallback<AdjustAction>(actionParametersOf(HabitIdKey to habitId, DeltaKey to delta))
 
-/** Runs when a widget row is tapped: records the habit without opening the app. */
-class QuickRecordAction : ActionCallback {
+/** A big, obvious tap target. */
+@Composable
+private fun ActionButton(
+    label: String,
+    background: androidx.glance.unit.ColorProvider,
+    textColor: androidx.glance.unit.ColorProvider,
+    action: Action,
+) {
+    Box(
+        GlanceModifier
+            .size(40.dp)
+            .cornerRadius(20.dp)
+            .background(background)
+            .clickable(action),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            label,
+            style = TextStyle(color = textColor, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        )
+    }
+}
+
+val HabitIdKey = ActionParameters.Key<Long>("habit_id")
+val DeltaKey = ActionParameters.Key<Int>("delta")
+
+/** Check-off habit: toggles today's completion. */
+class ToggleAction : ActionCallback {
     override suspend fun onAction(
         context: Context,
         glanceId: GlanceId,
@@ -243,7 +262,22 @@ class QuickRecordAction : ActionCallback {
     ) {
         val habitId = parameters[HabitIdKey] ?: return
         val app = context.applicationContext as HabitoraApp
-        app.repository.quickRecord(habitId, LocalDate.now().toEpochDay())
+        app.repository.toggle(habitId, LocalDate.now().toEpochDay())
+        HabitWidget().update(context, glanceId)
+    }
+}
+
+/** Counter habit: adds or removes one for today. */
+class AdjustAction : ActionCallback {
+    override suspend fun onAction(
+        context: Context,
+        glanceId: GlanceId,
+        parameters: ActionParameters
+    ) {
+        val habitId = parameters[HabitIdKey] ?: return
+        val delta = parameters[DeltaKey] ?: return
+        val app = context.applicationContext as HabitoraApp
+        app.repository.adjustCount(habitId, LocalDate.now().toEpochDay(), delta)
         HabitWidget().update(context, glanceId)
     }
 }
