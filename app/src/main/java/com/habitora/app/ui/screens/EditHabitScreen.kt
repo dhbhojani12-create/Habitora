@@ -141,7 +141,7 @@ fun EditHabitScreen(
                     label = { Text("Habit name") },
                     singleLine = true,
                     isError = nameError,
-                    supportingText = if (nameError) ({ Text("Give your habit a name") }) else null,
+                    supportingText = { if (nameError) Text("Give your habit a name") },
                     modifier = Modifier.weight(1f),
                 )
             }

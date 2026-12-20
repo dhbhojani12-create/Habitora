@@ -88,12 +88,12 @@ fun InsightsScreen(vm: HabitoraViewModel, padding: PaddingValues, onOpenHabit: (
             val ui = ranked[i]
             val accent = habitColor(ui.habit.colorIndex)
             Card(
-                Modifier.fillMaxWidth(),
+                onClick = { onOpenHabit(ui.habit.id) },
+                modifier = Modifier.fillMaxWidth(),
                 shape = MaterialTheme.shapes.medium,
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 elevation = CardDefaults.cardElevation(0.dp),
-                onClick = { onOpenHabit(ui.habit.id) }
             ) {
                 Column(Modifier.padding(14.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
