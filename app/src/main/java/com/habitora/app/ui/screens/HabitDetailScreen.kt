@@ -46,6 +46,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.habitora.app.data.Frequency
+import com.habitora.app.data.ScreenTimeReader
+import com.habitora.app.data.TrackType
 import com.habitora.app.domain.HabitUi
 import com.habitora.app.domain.Streaks
 import com.habitora.app.ui.HabitoraViewModel
@@ -177,6 +179,9 @@ fun HabitDetailScreen(
 
 private fun scheduleSummary(ui: HabitUi): String {
     val h = ui.habit
+    if (h.trackType == TrackType.SCREEN_TIME_LIMIT) {
+        return "Under ${ScreenTimeReader.format(h.limitMinutes)} of screen time a day"
+    }
     val freq = when (h.frequency) {
         Frequency.DAILY -> "Every day"
         Frequency.WEEKLY_TARGET -> "${h.weeklyTarget}× per week"

@@ -20,6 +20,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -40,6 +42,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.habitora.app.data.Frequency
+import com.habitora.app.data.ScreenTimeReader
+import com.habitora.app.data.TrackType
 import com.habitora.app.domain.HabitUi
 import com.habitora.app.domain.Streaks
 import java.time.LocalDate
@@ -60,6 +64,7 @@ fun HabitCard(
     onAdjust: (Int) -> Unit,
     onOpen: () -> Unit,
     modifier: Modifier = Modifier,
+    screenMinutes: Int? = null,
 ) {
     val habit = ui.habit
     val accent = habitColor(habit.colorIndex)
@@ -68,6 +73,19 @@ fun HabitCard(
     val done = count >= goal
     val scheduled = Streaks.isScheduled(habit, date)
     val haptic = LocalHapticFeedback.current
+
+    val isLimit = habit.trackType == TrackType.SCREEN_TIME_LIMIT
+    val isToday = date == LocalDate.now()
+    val limit = habit.limitMinutes
+    val over = isLimit && isToday && screenMinutes != null && screenMinutes > limit
+    val ringProgress = when {
+        isLimit && isToday ->
+            if (screenMinutes == null || limit <= 0) 0f else screenMinutes.toFloat() / limit
+        isLimit -> if (done) 1f else 0f
+        goal <= 0 -> 0f
+        else -> count.toFloat() / goal
+    }
+    val ringColor = if (over) MaterialTheme.colorScheme.error else accent
 
     val container by animateColorAsState(
         if (done) accent.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceContainer,
@@ -88,8 +106,8 @@ fun HabitCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ProgressRing(
-                progress = if (goal <= 0) 0f else count.toFloat() / goal,
-                color = accent,
+                progress = ringProgress,
+                color = ringColor,
                 modifier = Modifier.size(54.dp),
                 strokeWidth = 4.dp,
                 track = accent.copy(alpha = 0.16f),
@@ -107,6 +125,14 @@ fun HabitCard(
                 Text(
                     when {
                         !scheduled -> "Rest day"
+                        isLimit && !isToday ->
+                            if (done) "Under ${ScreenTimeReader.format(limit)} ✓" else "Limit not met"
+                        isLimit && screenMinutes == null -> "Usage access needed"
+                        isLimit && over ->
+                            "Over by ${ScreenTimeReader.format(screenMinutes!! - limit)} today"
+                        isLimit ->
+                            "${ScreenTimeReader.format(screenMinutes!!)} used · " +
+                                "${ScreenTimeReader.format(limit - screenMinutes)} left"
                         goal > 1 -> "$count / $goal ${habit.unit.ifBlank { "times" }}"
                         else -> streakLabel(ui)
                     },
@@ -115,7 +141,7 @@ fun HabitCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (goal > 1 && scheduled) {
+                if ((goal > 1 || isLimit) && scheduled) {
                     Text(
                         streakLabel(ui),
                         style = MaterialTheme.typography.labelMedium,
@@ -124,7 +150,9 @@ fun HabitCard(
                 }
             }
             Spacer(Modifier.width(8.dp))
-            if (goal <= 1) {
+            if (isLimit) {
+                LimitBadge(done = done, over = over, accent = accent)
+            } else if (goal <= 1) {
                 CheckButton(done = done, accent = accent) {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     onToggle()
@@ -154,6 +182,28 @@ fun HabitCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun LimitBadge(done: Boolean, over: Boolean, accent: Color) {
+    val tint = if (over) MaterialTheme.colorScheme.error else accent
+    Box(
+        Modifier
+            .size(44.dp)
+            .clip(CircleShape)
+            .background(if (done) accent else tint.copy(alpha = 0.16f)),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            when {
+                done -> Icons.Filled.Check
+                over -> Icons.Filled.Warning
+                else -> Icons.Filled.PhoneAndroid
+            },
+            contentDescription = null,
+            tint = if (done) Color.White else tint
+        )
     }
 }
 

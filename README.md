@@ -11,6 +11,8 @@ A native Android habit tracker built with Kotlin, Jetpack Compose and Material 3
 - **Insights**: weekly bars, consistency heatmap, habit ranking
 - **Reminders**: per-habit time, skipped when already done, "Mark done" action in the notification, re-armed after reboot
 - **Material You**: dynamic colour on Android 12+, light/dark/system theme, edge-to-edge, adaptive + themed launcher icon
+- **Home screen widget**: add the Habitora widget to record today's habits with one tap, without opening the app
+- **Screen-time limit habits**: set a daily phone-use limit; days are judged automatically from Android Usage Access (on-device only)
 - **Private**: everything is stored locally in Room; nothing leaves the device
 
 ## Open and run

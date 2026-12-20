@@ -52,6 +52,11 @@ private enum class Tab(val route: String, val label: String, val icon: ImageVect
 class MainActivity : ComponentActivity() {
     private val vm: HabitoraViewModel by viewModels()
 
+    override fun onResume() {
+        super.onResume()
+        vm.refreshScreenTime()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)

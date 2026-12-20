@@ -7,6 +7,9 @@ import androidx.room.PrimaryKey
 
 enum class Frequency { DAILY, SPECIFIC_DAYS, WEEKLY_TARGET }
 
+/** MANUAL = user taps to record. SCREEN_TIME_LIMIT = auto-tracked from phone usage. */
+enum class TrackType { MANUAL, SCREEN_TIME_LIMIT }
+
 /**
  * A habit definition.
  *
@@ -34,6 +37,9 @@ data class HabitEntity(
     val startEpochDay: Long,
     val archived: Boolean = false,
     val sortOrder: Int = 0,
+    val trackType: TrackType = TrackType.MANUAL,
+    /** Daily screen-time allowance in minutes (SCREEN_TIME_LIMIT only). */
+    val limitMinutes: Int = 180,
 ) {
     companion object {
         const val ALL_DAYS_MASK = 0b1111111

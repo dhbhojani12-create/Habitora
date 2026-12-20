@@ -3,6 +3,7 @@ package com.habitora.app.data
 import com.habitora.app.domain.HabitUi
 import com.habitora.app.domain.OverallStats
 import com.habitora.app.domain.Streaks
+import android.content.SharedPreferences
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
@@ -11,6 +12,8 @@ import java.time.LocalDate
 class HabitRepository(
     private val habitDao: HabitDao,
     private val completionDao: CompletionDao,
+    private val screenTime: ScreenTimeReader,
+    private val syncPrefs: SharedPreferences,
 ) {
     private fun today(): LocalDate = LocalDate.now()
 
@@ -124,6 +127,22 @@ class HabitRepository(
         }
     }
 
+    /**
+     * One-tap recording used by the home screen widget.
+     * Check-off habits toggle; countable habits add one until the goal is met,
+     * and a further tap clears the day.
+     */
+    suspend fun quickRecord(habitId: Long, epochDay: Long) {
+        val habit = habitDao.getById(habitId) ?: return
+        if (habit.trackType != TrackType.MANUAL) return
+        val count = completionDao.get(habitId, epochDay)?.count ?: 0
+        when {
+            habit.dailyGoal <= 1 -> toggle(habitId, epochDay)
+            count >= habit.dailyGoal -> toggle(habitId, epochDay)
+            else -> adjustCount(habitId, epochDay, 1)
+        }
+    }
+
     /** +1 / -1 for countable habits (e.g. glasses of water). */
     suspend fun adjustCount(habitId: Long, epochDay: Long, delta: Int) {
         val existing = completionDao.get(habitId, epochDay)
@@ -156,5 +175,35 @@ class HabitRepository(
         )
     }
 
-    suspend fun clearAllProgress() = completionDao.deleteAll()
+    suspend fun clearAllProgress() {
+        completionDao.deleteAll()
+        syncPrefs.edit().clear().apply()
+    }
+
+    /**
+     * Auto-records finished days for screen-time-limit habits: a day counts as done
+     * when total phone use stayed at or under the habit's limit. Only past days are
+     * judged (today is still in progress), looking back at most 7 days because Android
+     * only keeps recent usage events. Each day is judged once, so manual edits stick.
+     */
+    suspend fun syncScreenTimeHabits() {
+        if (!screenTime.hasPermission()) return
+        val today = today().toEpochDay()
+        for (habit in habitDao.getActive()) {
+            if (habit.trackType != TrackType.SCREEN_TIME_LIMIT) continue
+            val key = "synced_${habit.id}"
+            val last = syncPrefs.getLong(key, Long.MIN_VALUE)
+            var from = maxOf(habit.startEpochDay, today - 7)
+            if (last != Long.MIN_VALUE) from = maxOf(from, last + 1)
+            for (day in from until today) {
+                val minutes = screenTime.minutesForDay(LocalDate.ofEpochDay(day)) ?: continue
+                if (minutes <= habit.limitMinutes) {
+                    completionDao.upsert(
+                        CompletionEntity(habitId = habit.id, epochDay = day, count = habit.dailyGoal)
+                    )
+                }
+            }
+            syncPrefs.edit().putLong(key, today - 1).apply()
+        }
+    }
 }

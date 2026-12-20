@@ -9,11 +9,13 @@ import com.habitora.app.data.HabitEntity
 import com.habitora.app.data.ThemeMode
 import com.habitora.app.domain.HabitUi
 import com.habitora.app.domain.OverallStats
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
 class HabitoraViewModel(app: Application) : AndroidViewModel(app) {
@@ -33,6 +35,24 @@ class HabitoraViewModel(app: Application) : AndroidViewModel(app) {
 
     val settings: StateFlow<AppSettings> = settingsStore.settings
         .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
+
+    private val screenTime = habitoraApp.screenTimeReader
+
+    /** Minutes of phone use today; null when Usage Access hasn't been granted. */
+    val screenMinutes = MutableStateFlow<Int?>(null)
+    val hasUsageAccess = MutableStateFlow(false)
+
+    /** Re-reads permission and today's usage, then judges any finished days. */
+    fun refreshScreenTime() = viewModelScope.launch {
+        val granted = withContext(Dispatchers.IO) { screenTime.hasPermission() }
+        hasUsageAccess.value = granted
+        if (!granted) {
+            screenMinutes.value = null
+            return@launch
+        }
+        screenMinutes.value = withContext(Dispatchers.IO) { screenTime.minutesToday() }
+        withContext(Dispatchers.IO) { repo.syncScreenTimeHabits() }
+    }
 
     /** Day shown on the Today screen (can be moved back up to 6 days to backfill). */
     val selectedDate = MutableStateFlow(LocalDate.now())

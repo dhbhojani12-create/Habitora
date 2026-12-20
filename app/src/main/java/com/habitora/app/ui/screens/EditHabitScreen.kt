@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -42,6 +43,7 @@ import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,9 +52,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.habitora.app.data.Frequency
 import com.habitora.app.data.HabitEntity
+import com.habitora.app.data.ScreenTimeReader
+import com.habitora.app.data.TrackType
 import com.habitora.app.domain.Palette
 import com.habitora.app.ui.HabitoraViewModel
 import com.habitora.app.ui.components.habitColor
@@ -85,6 +90,10 @@ fun EditHabitScreen(
     var reminderMinutes by remember { mutableStateOf(9 * 60) }
     var showTime by remember { mutableStateOf(false) }
     var nameError by remember { mutableStateOf(false) }
+    var trackType by remember { mutableStateOf(TrackType.MANUAL) }
+    var limitMinutes by remember { mutableStateOf(180) }
+    val hasAccess by vm.hasUsageAccess.collectAsState()
+    val context = LocalContext.current
 
     LaunchedEffect(habitId) {
         if (habitId != null) {
@@ -94,6 +103,7 @@ fun EditHabitScreen(
                 frequency = h.frequency; daysMask = h.daysMask; weeklyTarget = h.weeklyTarget
                 dailyGoal = h.dailyGoal; unit = h.unit
                 reminder = h.reminderEnabled; reminderMinutes = h.reminderMinutes
+                trackType = h.trackType; limitMinutes = h.limitMinutes
             }
             loaded = true
         }
@@ -192,6 +202,46 @@ fun EditHabitScreen(
                 }
             }
 
+            Section("Tracking") {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = trackType == TrackType.MANUAL,
+                        onClick = { trackType = TrackType.MANUAL },
+                        label = { Text("I tap to record") },
+                    )
+                    FilterChip(
+                        selected = trackType == TrackType.SCREEN_TIME_LIMIT,
+                        onClick = { trackType = TrackType.SCREEN_TIME_LIMIT },
+                        label = { Text("Screen time limit") },
+                    )
+                }
+                if (trackType == TrackType.SCREEN_TIME_LIMIT) {
+                    Spacer(Modifier.height(12.dp))
+                    Stepper(
+                        label = "Daily limit",
+                        value = limitMinutes,
+                        range = 15..1440,
+                        onChange = { limitMinutes = it },
+                        step = 15,
+                        display = { ScreenTimeReader.format(it) },
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Habitora reads your phone's screen time on this device only. " +
+                            "A day counts once it ends with your use under the limit.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (!hasAccess) {
+                        Spacer(Modifier.height(8.dp))
+                        Button(onClick = {
+                            context.startActivity(ScreenTimeReader.settingsIntent(context))
+                        }) { Text("Allow usage access") }
+                    }
+                }
+            }
+
+            if (trackType == TrackType.MANUAL) {
             Section("How often") {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(
@@ -285,6 +335,8 @@ fun EditHabitScreen(
                 }
             }
 
+            }
+
             Spacer(Modifier.height(8.dp))
         }
 
@@ -294,6 +346,7 @@ fun EditHabitScreen(
                     nameError = true
                     return@Button
                 }
+                val limitMode = trackType == TrackType.SCREEN_TIME_LIMIT
                 val habit = (base ?: HabitEntity(
                     name = name,
                     startEpochDay = LocalDate.now().toEpochDay()
@@ -302,13 +355,15 @@ fun EditHabitScreen(
                     note = note.trim(),
                     emoji = emoji,
                     colorIndex = colorIndex,
-                    frequency = frequency,
+                    frequency = if (limitMode) Frequency.DAILY else frequency,
                     daysMask = daysMask,
                     weeklyTarget = weeklyTarget,
-                    dailyGoal = dailyGoal,
-                    unit = if (dailyGoal > 1) unit.trim() else "",
-                    reminderEnabled = reminder,
+                    dailyGoal = if (limitMode) 1 else dailyGoal,
+                    unit = if (!limitMode && dailyGoal > 1) unit.trim() else "",
+                    reminderEnabled = !limitMode && reminder,
                     reminderMinutes = reminderMinutes,
+                    trackType = trackType,
+                    limitMinutes = limitMinutes,
                 )
                 vm.save(habit, onSaved = onClose)
             },
@@ -357,7 +412,14 @@ private fun Section(title: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun Stepper(label: String, value: Int, range: IntRange, onChange: (Int) -> Unit) {
+private fun Stepper(
+    label: String,
+    value: Int,
+    range: IntRange,
+    onChange: (Int) -> Unit,
+    step: Int = 1,
+    display: (Int) -> String = { it.toString() },
+) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -367,11 +429,11 @@ private fun Stepper(label: String, value: Int, range: IntRange, onChange: (Int) 
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-        IconButton(onClick = { if (value > range.first) onChange(value - 1) }) {
+        IconButton(onClick = { if (value - step >= range.first) onChange(value - step) }) {
             Icon(Icons.Filled.Remove, contentDescription = "Less")
         }
-        Text(value.toString(), style = MaterialTheme.typography.titleMedium, modifier = Modifier.width(28.dp))
-        IconButton(onClick = { if (value < range.last) onChange(value + 1) }) {
+        Text(display(value), style = MaterialTheme.typography.titleMedium, modifier = Modifier.widthIn(min = 28.dp))
+        IconButton(onClick = { if (value + step <= range.last) onChange(value + step) }) {
             Icon(Icons.Filled.Add, contentDescription = "More")
         }
     }

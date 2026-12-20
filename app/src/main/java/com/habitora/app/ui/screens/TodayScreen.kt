@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -28,14 +29,18 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.habitora.app.data.ScreenTimeReader
+import com.habitora.app.data.TrackType
 import com.habitora.app.domain.HabitUi
 import com.habitora.app.domain.Streaks
 import com.habitora.app.ui.HabitoraViewModel
@@ -46,6 +51,7 @@ import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
+import kotlinx.coroutines.delay
 
 private fun dueOn(habits: List<HabitUi>, date: LocalDate): List<HabitUi> =
     habits.filter { date.toEpochDay() >= it.habit.startEpochDay && Streaks.isScheduled(it.habit, date) }
@@ -70,7 +76,18 @@ fun TodayScreen(
     val habits by vm.habits.collectAsState()
     val date by vm.selectedDate.collectAsState()
     val settings by vm.settings.collectAsState()
+    val screenMinutes by vm.screenMinutes.collectAsState()
+    val hasAccess by vm.hasUsageAccess.collectAsState()
+    val context = LocalContext.current
     val today = LocalDate.now()
+
+    // Keep the live screen-time reading fresh while this screen is open.
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(60_000)
+            vm.refreshScreenTime()
+        }
+    }
 
     Box(Modifier.fillMaxSize().padding(padding)) {
         val list = habits
@@ -108,6 +125,32 @@ fun TodayScreen(
                 return@LazyColumn
             }
 
+            if (!hasAccess && list.any { it.habit.trackType == TrackType.SCREEN_TIME_LIMIT }) {
+                item {
+                    Card(
+                        Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.large,
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                        ),
+                        elevation = CardDefaults.cardElevation(0.dp),
+                    ) {
+                        Column(Modifier.padding(16.dp)) {
+                            Text("Allow usage access", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "Needed to measure your screen time. It stays on this phone.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Button(onClick = {
+                                context.startActivity(ScreenTimeReader.settingsIntent(context))
+                            }) { Text("Open settings") }
+                        }
+                    }
+                }
+            }
+
             item { SummaryCard(list, date) }
 
             val visible = list.filter { ui ->
@@ -123,6 +166,7 @@ fun TodayScreen(
                     onToggle = { vm.toggle(ui.habit.id, date) },
                     onAdjust = { vm.adjust(ui.habit.id, date, it) },
                     onOpen = { onOpenHabit(ui.habit.id) },
+                    screenMinutes = screenMinutes,
                 )
             }
         }
@@ -190,7 +234,10 @@ private fun DateStrip(
 
 @Composable
 private fun SummaryCard(habits: List<HabitUi>, date: LocalDate) {
-    val due = dueOn(habits, date)
+    // Limit habits are only judged once the day ends, so keep them out of today's tally.
+    val due = dueOn(habits, date).filter {
+        !(it.habit.trackType == TrackType.SCREEN_TIME_LIMIT && date == LocalDate.now())
+    }
     val done = due.count { isDone(it, date) }
     val progress = if (due.isEmpty()) 0f else done.toFloat() / due.size
     val bestStreak = habits.maxOfOrNull { it.streak.current } ?: 0
